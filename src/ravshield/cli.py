@@ -1,6 +1,7 @@
 """Read-only command-line interface for RavShield file analysis."""
 from __future__ import annotations
 
+from dataclasses import asdict
 import argparse
 import json
 import sys
@@ -14,7 +15,7 @@ from ravshield.intel.file.report_explain import explain_security_report
 from ravshield.intel.file.report_json import report_to_json
 from ravshield.intel.file.yara_report import scan_file_with_yara
 from ravshield.intel.file.yara_scan import MAX_RULE_BYTES
-from ravshield.intel.file.yara_builtin import BUILTIN_RULES
+from ravshield.intel.file.yara_builtin import BUILTIN_RULES, list_builtin_rules, get_builtin_rule
 from ravshield.batch import MAX_BATCH_FILES, scan_directory
 
 
@@ -40,6 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
     batch_rules.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
     batch_rules.add_argument("--yara-builtin", action="store_true", help="Use built-in starter signatures")
     batch.add_argument("--yara-timeout", type=int, default=5, help="YARA matching timeout in seconds (1-30)")
+    rules = subparsers.add_parser("rules", help="Inspect built-in YARA rule metadata")
+    filters = rules.add_mutually_exclusive_group()
+    filters.add_argument("--category", help="Filter by exact category")
+    filters.add_argument("--name", help="Look up an exact rule identifier")
+    rules.add_argument("--json", action="store_true", help="Print JSON metadata")
     return parser
 
 
@@ -85,6 +91,25 @@ def _scan_with_rules(args):
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "rules":
+        if args.name is not None:
+            rule = get_builtin_rule(args.name)
+            if rule is None:
+                print(f"ravshield: unknown rule: {args.name}", file=sys.stderr)
+                return 2
+            rules = (rule,)
+        else:
+            rules = list_builtin_rules(category=args.category)
+        if args.json:
+            print(json.dumps([asdict(rule) for rule in rules], indent=2))
+        elif not rules:
+            print("No matching rules.")
+        else:
+            for rule in rules:
+                print(f"{rule.name} [{rule.category}]")
+                print(f"  {rule.description}")
+                print(f"  Tags: {', '.join(rule.tags)}")
+        return 0
     if args.command == "batch":
         try:
             if args.yara_rules is None and not args.yara_builtin:
