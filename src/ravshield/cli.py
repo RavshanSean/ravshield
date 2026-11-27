@@ -14,6 +14,7 @@ from ravshield.intel.file.report_explain import explain_security_report
 from ravshield.intel.file.report_json import report_to_json
 from ravshield.intel.file.yara_report import scan_file_with_yara
 from ravshield.intel.file.yara_scan import MAX_RULE_BYTES
+from ravshield.intel.file.yara_builtin import BUILTIN_RULES
 from ravshield.batch import MAX_BATCH_FILES, scan_directory
 
 
@@ -25,7 +26,9 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--json", action="store_true", help="Print a machine-readable JSON report")
     scan.add_argument("--raw", action="store_true", help="Show technical findings instead of explanations")
     scan.add_argument("--output", metavar="PATH", help="Save the report to a new file (never overwrite)")
-    scan.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
+    scan_rules = scan.add_mutually_exclusive_group()
+    scan_rules.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
+    scan_rules.add_argument("--yara-builtin", action="store_true", help="Use built-in starter signatures")
     scan.add_argument("--yara-timeout", type=int, default=5, help="YARA matching timeout in seconds (1-30)")
     batch = subparsers.add_parser("batch", help="Analyze regular files in one directory (non-recursive)")
     batch.add_argument("directory", help="Directory containing files to analyze")
@@ -33,7 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--raw", action="store_true", help="Show technical findings instead of explanations")
     batch.add_argument("--limit", type=int, default=MAX_BATCH_FILES, help=f"Maximum files allowed (1-{MAX_BATCH_FILES})")
     batch.add_argument("--output", metavar="PATH", help="Save the report to a new file (never overwrite)")
-    batch.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
+    batch_rules = batch.add_mutually_exclusive_group()
+    batch_rules.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
+    batch_rules.add_argument("--yara-builtin", action="store_true", help="Use built-in starter signatures")
     batch.add_argument("--yara-timeout", type=int, default=5, help="YARA matching timeout in seconds (1-30)")
     return parser
 
@@ -73,7 +78,7 @@ def _scan_with_rules(args):
     except ImportError as exc:
         raise ValueError('Install optional YARA support: pip install -e ".[yara]"') from exc
     try:
-        return scan_file_with_yara(args.file, _read_rules(args.yara_rules), timeout=args.yara_timeout)
+        return scan_file_with_yara(args.file, (BUILTIN_RULES if args.yara_builtin else _read_rules(args.yara_rules)), timeout=args.yara_timeout)
     except yara.Error as exc:
         raise ValueError(f"YARA scan failed: {exc}") from exc
 
@@ -82,10 +87,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "batch":
         try:
-            if args.yara_rules is None:
+            if args.yara_rules is None and not args.yara_builtin:
                 batch = scan_directory(args.directory, raw=args.raw, limit=args.limit)
             else:
-                batch = scan_directory(args.directory, raw=args.raw, limit=args.limit, yara_rules=_read_rules(args.yara_rules), yara_timeout=args.yara_timeout)
+                batch = scan_directory(args.directory, raw=args.raw, limit=args.limit, yara_rules=(BUILTIN_RULES if args.yara_builtin else _read_rules(args.yara_rules)), yara_timeout=args.yara_timeout)
         except (OSError, ValueError) as exc:
             print(f"ravshield: batch failed: {exc}", file=sys.stderr)
             return 2
@@ -106,7 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         return 1 if batch.failed else 0
     try:
-        raw_report = _scan_with_rules(args) if args.yara_rules is not None else scan_file(args.file)
+        raw_report = _scan_with_rules(args) if args.yara_rules is not None or args.yara_builtin else scan_file(args.file)
         report = raw_report if args.raw else explain_security_report(raw_report)
     except (OSError, ValueError) as exc:
         print(f"ravshield: scan failed: {exc}", file=sys.stderr)
