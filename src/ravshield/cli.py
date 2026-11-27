@@ -4,12 +4,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import os
+import stat
 from collections.abc import Sequence
 from pathlib import Path
 
 from ravshield.intel.file.report import scan_file
 from ravshield.intel.file.report_explain import explain_security_report
 from ravshield.intel.file.report_json import report_to_json
+from ravshield.intel.file.yara_report import scan_file_with_yara
+from ravshield.intel.file.yara_scan import MAX_RULE_BYTES
 from ravshield.batch import MAX_BATCH_FILES, scan_directory
 
 
@@ -21,6 +25,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--json", action="store_true", help="Print a machine-readable JSON report")
     scan.add_argument("--raw", action="store_true", help="Show technical findings instead of explanations")
     scan.add_argument("--output", metavar="PATH", help="Save the report to a new file (never overwrite)")
+    scan.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
+    scan.add_argument("--yara-timeout", type=int, default=5, help="YARA matching timeout in seconds (1-30)")
     batch = subparsers.add_parser("batch", help="Analyze regular files in one directory (non-recursive)")
     batch.add_argument("directory", help="Directory containing files to analyze")
     batch.add_argument("--json", action="store_true", help="Print a machine-readable combined JSON report")
@@ -43,6 +49,31 @@ def _emit(text: str, output: str | None) -> bool:
         return False
     print(f"Report saved: {Path(output).expanduser()}")
     return True
+
+
+def _read_rules(path: str) -> str:
+    fd = os.open(Path(path).expanduser(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Expected a regular rule file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(MAX_RULE_BYTES + 1)
+        if len(data) > MAX_RULE_BYTES:
+            raise ValueError("Rule file exceeds size limit")
+        return data.decode("utf-8")
+    finally:
+        os.close(fd)
+
+
+def _scan_with_rules(args):
+    try:
+        import yara
+    except ImportError as exc:
+        raise ValueError('Install optional YARA support: pip install -e ".[yara]"') from exc
+    try:
+        return scan_file_with_yara(args.file, _read_rules(args.yara_rules), timeout=args.yara_timeout)
+    except yara.Error as exc:
+        raise ValueError(f"YARA scan failed: {exc}") from exc
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -70,7 +101,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         return 1 if batch.failed else 0
     try:
-        raw_report = scan_file(args.file)
+        raw_report = _scan_with_rules(args) if args.yara_rules is not None else scan_file(args.file)
         report = raw_report if args.raw else explain_security_report(raw_report)
     except (OSError, ValueError) as exc:
         print(f"ravshield: scan failed: {exc}", file=sys.stderr)
