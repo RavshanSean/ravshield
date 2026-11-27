@@ -33,6 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--raw", action="store_true", help="Show technical findings instead of explanations")
     batch.add_argument("--limit", type=int, default=MAX_BATCH_FILES, help=f"Maximum files allowed (1-{MAX_BATCH_FILES})")
     batch.add_argument("--output", metavar="PATH", help="Save the report to a new file (never overwrite)")
+    batch.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
+    batch.add_argument("--yara-timeout", type=int, default=5, help="YARA matching timeout in seconds (1-30)")
     return parser
 
 
@@ -80,7 +82,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "batch":
         try:
-            batch = scan_directory(args.directory, raw=args.raw, limit=args.limit)
+            if args.yara_rules is None:
+                batch = scan_directory(args.directory, raw=args.raw, limit=args.limit)
+            else:
+                batch = scan_directory(args.directory, raw=args.raw, limit=args.limit, yara_rules=_read_rules(args.yara_rules), yara_timeout=args.yara_timeout)
         except (OSError, ValueError) as exc:
             print(f"ravshield: batch failed: {exc}", file=sys.stderr)
             return 2
