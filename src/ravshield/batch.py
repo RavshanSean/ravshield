@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from ravshield.intel.file.hash_database import enrich_hash_report
 from ravshield.intel.file.report import scan_file
 from ravshield.intel.file.yara_report import scan_file_with_compiled_yara as scan_file_with_yara
 from ravshield.intel.file.yara_scan import MAX_RULE_BYTES, compile_yara
@@ -32,7 +33,7 @@ class BatchResult:
         }
 
 
-def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX_BATCH_FILES, yara_rules: str | None = None, yara_timeout: int = 5) -> BatchResult:
+def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX_BATCH_FILES, yara_rules: str | None = None, yara_timeout: int = 5, hash_database=None) -> BatchResult:
     """Scan regular files in one directory; never follow symlinks or recurse."""
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_BATCH_FILES:
         raise ValueError(f"limit must be between 1 and {MAX_BATCH_FILES}.")
@@ -66,6 +67,8 @@ def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX
     for path in files:
         try:
             report = scan_file(path) if yara_rules is None else scan_file_with_yara(path, compiled, timeout=yara_timeout)
+            if hash_database is not None:
+                report = enrich_hash_report(report, path, hash_database)
             rendered = report if raw else explain_security_report(report)
             results.append({"path": str(path), "status": "ok", "report": report_to_dict(rendered)})
             scanned += 1
