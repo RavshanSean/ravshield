@@ -108,7 +108,7 @@ def _scan_with_rules(args):
     except ImportError as exc:
         raise ValueError('Install optional YARA support: pip install -e ".[yara]"') from exc
     try:
-        return scan_file_with_yara(args.file, _rule_source(args), timeout=args.yara_timeout)
+        return scan_file_with_yara(args.file, _rule_source(args), timeout=args.yara_timeout, **({"builtin": True} if args.yara_rules is None else {}))
     except yara.Error as exc:
         raise ValueError(f"YARA scan failed: {exc}") from exc
 
@@ -160,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not _has_rules(args):
                 batch = scan_directory(args.directory, raw=args.raw, limit=args.limit, **extra)
             else:
-                batch = scan_directory(args.directory, raw=args.raw, limit=args.limit, yara_rules=_rule_source(args), yara_timeout=args.yara_timeout, **extra)
+                batch = scan_directory(args.directory, raw=args.raw, limit=args.limit, yara_rules=_rule_source(args), yara_timeout=args.yara_timeout, **({"yara_builtin": True} if args.yara_rules is None else {}), **extra)
         except (OSError, ValueError) as exc:
             print(f"ravshield: batch failed: {exc}", file=sys.stderr)
             return 2

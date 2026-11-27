@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from ravshield.intel.file.yara_stats import yara_statistics
 from pathlib import Path
 
 from ravshield.intel.file.hash_database import enrich_hash_report
@@ -20,6 +21,7 @@ class BatchResult:
     scanned: int
     failed: int
     results: tuple[dict, ...]
+    yara_enabled: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -30,10 +32,11 @@ class BatchResult:
             "failed": self.failed,
             "results": list(self.results),
             "note": "Heuristic triage only; no malware or safety verdict.",
+            **({"yara_statistics": yara_statistics(self.results)} if self.yara_enabled else {}),
         }
 
 
-def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX_BATCH_FILES, yara_rules: str | None = None, yara_timeout: int = 5, hash_database=None) -> BatchResult:
+def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX_BATCH_FILES, yara_rules: str | None = None, yara_timeout: int = 5, hash_database=None, yara_builtin: bool = False) -> BatchResult:
     """Scan regular files in one directory; never follow symlinks or recurse."""
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_BATCH_FILES:
         raise ValueError(f"limit must be between 1 and {MAX_BATCH_FILES}.")
@@ -66,7 +69,7 @@ def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX
         yara_errors = (yara.Error,)
     for path in files:
         try:
-            report = scan_file(path) if yara_rules is None else scan_file_with_yara(path, compiled, timeout=yara_timeout)
+            report = scan_file(path) if yara_rules is None else scan_file_with_yara(path, compiled, timeout=yara_timeout, **({"builtin": True} if yara_builtin else {}))
             if hash_database is not None:
                 report = enrich_hash_report(report, path, hash_database)
             rendered = report if raw else explain_security_report(report)
@@ -75,4 +78,4 @@ def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX
         except (OSError, ValueError) + yara_errors as exc:
             results.append({"path": str(path), "status": "error", "error": f"{type(exc).__name__}: {exc}"})
             failed += 1
-    return BatchResult(str(folder), scanned, failed, tuple(results))
+    return BatchResult(str(folder), scanned, failed, tuple(results), yara_enabled=yara_rules is not None)
