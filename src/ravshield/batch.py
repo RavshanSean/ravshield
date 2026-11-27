@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ravshield.intel.file.report import scan_file
-from ravshield.intel.file.yara_report import scan_file_with_yara
-from ravshield.intel.file.yara_scan import MAX_RULE_BYTES
+from ravshield.intel.file.yara_report import scan_file_with_compiled_yara as scan_file_with_yara
+from ravshield.intel.file.yara_scan import MAX_RULE_BYTES, compile_yara
 from ravshield.intel.file.report_explain import explain_security_report
 from ravshield.intel.file.report_json import report_to_dict
 
@@ -59,13 +59,13 @@ def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX
         except ImportError as exc:
             raise ValueError("Install optional YARA support: pip install ravshield[yara]") from exc
         try:
-            yara.compile(source=yara_rules, includes=False)
+            compiled = compile_yara(yara_rules)
         except yara.Error as exc:
             raise ValueError(f"Invalid YARA rules: {exc}") from exc
         yara_errors = (yara.Error,)
     for path in files:
         try:
-            report = scan_file(path) if yara_rules is None else scan_file_with_yara(path, yara_rules, timeout=yara_timeout)
+            report = scan_file(path) if yara_rules is None else scan_file_with_yara(path, compiled, timeout=yara_timeout)
             rendered = report if raw else explain_security_report(report)
             results.append({"path": str(path), "status": "ok", "report": report_to_dict(rendered)})
             scanned += 1
