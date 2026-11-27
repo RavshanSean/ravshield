@@ -32,6 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_rules.add_argument("--yara-builtin", action="store_true", help="Use built-in starter signatures")
     scan_rules.add_argument("--yara-name", help="Use one built-in rule by exact name")
     scan_rules.add_argument("--yara-category", help="Use built-in rules by exact category")
+    scan.add_argument("--yara-exclude", action="append", default=[], help="Exclude a built-in rule by exact name")
     scan.add_argument("--yara-timeout", type=int, default=5, help="YARA matching timeout in seconds (1-30)")
     batch = subparsers.add_parser("batch", help="Analyze regular files in one directory (non-recursive)")
     batch.add_argument("directory", help="Directory containing files to analyze")
@@ -44,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     batch_rules.add_argument("--yara-builtin", action="store_true", help="Use built-in starter signatures")
     batch_rules.add_argument("--yara-name", help="Use one built-in rule by exact name")
     batch_rules.add_argument("--yara-category", help="Use built-in rules by exact category")
+    batch.add_argument("--yara-exclude", action="append", default=[], help="Exclude a built-in rule by exact name")
     batch.add_argument("--yara-timeout", type=int, default=5, help="YARA matching timeout in seconds (1-30)")
     rules = subparsers.add_parser("rules", help="Inspect built-in YARA rule metadata")
     filters = rules.add_mutually_exclusive_group()
@@ -91,10 +93,10 @@ def _has_rules(args):
 
 def _rule_source(args):
     if args.yara_rules is not None:
+        if args.yara_exclude:
+            raise ValueError("Exclusions apply only to built-in rules")
         return _read_rules(args.yara_rules)
-    if args.yara_builtin:
-        return BUILTIN_RULES
-    return select_builtin_rules(name=args.yara_name, category=args.yara_category)
+    return select_builtin_rules(name=args.yara_name, category=args.yara_category, exclude=tuple(args.yara_exclude))
 
 
 def _scan_with_rules(args):
@@ -143,8 +145,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             for rule in rules:
                 print(f"{rule.name} [{rule.category}]")
                 print(f"  {rule.description}")
+                print(f"  Severity: {rule.severity}; confidence: {rule.confidence}")
                 print(f"  Tags: {', '.join(rule.tags)}")
         return 0
+    if args.yara_exclude and not _has_rules(args):
+        print("ravshield: exclusions require built-in rule selection", file=sys.stderr)
+        return 2
     if args.command == "batch":
         try:
             if not _has_rules(args):

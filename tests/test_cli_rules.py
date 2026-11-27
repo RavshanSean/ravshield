@@ -14,7 +14,7 @@ def test_json(capsys):
     assert main(["rules", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)
     assert len(rows) == len(RULE_CATALOG)
-    assert set(rows[0]) == {"name", "description", "category", "tags"}
+    assert set(rows[0]) == {"name", "description", "category", "tags", "severity", "confidence"}
 
 
 def test_category(capsys):
