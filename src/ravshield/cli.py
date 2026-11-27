@@ -14,7 +14,7 @@ from ravshield.intel.file.report import scan_file
 from ravshield.intel.file.report_explain import explain_security_report
 from ravshield.intel.file.report_json import report_to_json
 from ravshield.intel.file.yara_report import scan_file_with_yara
-from ravshield.intel.file.yara_scan import MAX_RULE_BYTES
+from ravshield.intel.file.yara_scan import MAX_RULE_BYTES, compile_yara
 from ravshield.intel.file.yara_builtin import BUILTIN_RULES, list_builtin_rules, get_builtin_rule, select_builtin_rules
 from ravshield.batch import MAX_BATCH_FILES, scan_directory
 
@@ -50,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
     filters.add_argument("--category", help="Filter by exact category")
     filters.add_argument("--name", help="Look up an exact rule identifier")
     rules.add_argument("--json", action="store_true", help="Print JSON metadata")
+    validate = subparsers.add_parser("validate-rules", help="Compile trusted local YARA rules without scanning")
+    validate.add_argument("file", help="Trusted local rule file")
+    validate.add_argument("--json", action="store_true", help="Print JSON validation result")
     return parser
 
 
@@ -107,6 +110,22 @@ def _scan_with_rules(args):
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "validate-rules":
+        try:
+            import yara
+            try:
+                compile_yara(_read_rules(args.file))
+            except yara.Error as exc:
+                raise ValueError(str(exc)) from exc
+        except (ImportError, OSError, ValueError) as exc:
+            message = 'Install optional YARA support: pip install -e ".[yara]"' if isinstance(exc, ImportError) else str(exc)
+            if args.json:
+                print(json.dumps({"valid": False, "error": message}))
+            else:
+                print(f"ravshield: rule validation failed: {message}", file=sys.stderr)
+            return 2
+        print(json.dumps({"valid": True}) if args.json else "YARA rules compiled successfully.")
+        return 0
     if args.command == "rules":
         if args.name is not None:
             rule = get_builtin_rule(args.name)
