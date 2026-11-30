@@ -17,6 +17,7 @@ from ravshield.intel.file.yara_report import scan_file_with_yara
 from ravshield.intel.file.yara_scan import MAX_RULE_BYTES, compile_yara
 from ravshield.intel.file.yara_builtin import BUILTIN_RULES, list_builtin_rules, get_builtin_rule, select_builtin_rules
 from ravshield.intel.file.hash_database import load_hash_database, enrich_hash_report
+from ravshield.intel.file.online_reputation import VirusTotalClient, enrich_online_report
 from ravshield.batch import MAX_BATCH_FILES, scan_directory
 
 
@@ -28,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--json", action="store_true", help="Print a machine-readable JSON report")
     scan.add_argument("--raw", action="store_true", help="Show technical findings instead of explanations")
     scan.add_argument("--output", metavar="PATH", help="Save the report to a new file (never overwrite)")
+    scan.add_argument("--virustotal", action="store_true", help="Send SHA-256 hash to VirusTotal")
     scan.add_argument("--hash-db", help="Trusted local JSON hash database")
     scan_rules = scan.add_mutually_exclusive_group()
     scan_rules.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
@@ -42,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--raw", action="store_true", help="Show technical findings instead of explanations")
     batch.add_argument("--limit", type=int, default=MAX_BATCH_FILES, help=f"Maximum files allowed (1-{MAX_BATCH_FILES})")
     batch.add_argument("--output", metavar="PATH", help="Save the report to a new file (never overwrite)")
+    batch.add_argument("--virustotal", action="store_true", help="Send SHA-256 hashes to VirusTotal (four requests per run)")
     batch.add_argument("--hash-db", help="Trusted local JSON hash database")
     batch_rules = batch.add_mutually_exclusive_group()
     batch_rules.add_argument("--yara-rules", metavar="PATH", help="Trusted local YARA rule file")
@@ -151,12 +154,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"  Severity: {rule.severity}; confidence: {rule.confidence}")
                 print(f"  Tags: {', '.join(rule.tags)}")
         return 0
+    online = None
+    if args.virustotal:
+        try:
+            online = VirusTotalClient(os.environ.get("VIRUSTOTAL_API_KEY"))
+        except ValueError as exc:
+            print(f"ravshield: {exc}", file=sys.stderr)
+            return 2
     if args.yara_exclude and not _has_rules(args):
         print("ravshield: exclusions require built-in rule selection", file=sys.stderr)
         return 2
     if args.command == "batch":
         try:
             extra = {"hash_database": load_hash_database(args.hash_db)} if args.hash_db else {}
+            if online is not None:
+                extra["online_client"] = online
             if not _has_rules(args):
                 batch = scan_directory(args.directory, raw=args.raw, limit=args.limit, **extra)
             else:
@@ -184,6 +196,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         raw_report = _scan_with_rules(args) if _has_rules(args) else scan_file(args.file)
         if args.hash_db:
             raw_report = enrich_hash_report(raw_report, args.file, load_hash_database(args.hash_db))
+        if online is not None:
+            raw_report = enrich_online_report(raw_report, args.file, online)
         report = raw_report if args.raw else explain_security_report(raw_report)
     except (OSError, ValueError) as exc:
         print(f"ravshield: scan failed: {exc}", file=sys.stderr)
