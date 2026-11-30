@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import asdict
 from ravshield.intel.file.correlation import correlate_report
 from ravshield.intel.file.policy import load_policy, apply_policy
+import sqlite3
+from ravshield.intel.file.scan_history import save_history, list_history, get_history
 import argparse
 import json
 import sys
@@ -67,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--correlate", action="store_true", help="Include evidence correlation")
     scan.add_argument("--policy", help="Local review annotation policy")
     batch.add_argument("--policy", help="Local review annotation policy")
+    for command in (scan, batch):
+        command.add_argument("--history-db", help="Save report in private local SQLite history")
+    history = subparsers.add_parser("history", help="Read local scan history")
+    history.add_argument("database")
+    history.add_argument("--limit", type=int, default=20)
+    history.add_argument("--id", type=int)
     return parser
 
 
@@ -124,6 +132,14 @@ def _scan_with_rules(args):
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "history":
+        try:
+            result = get_history(args.database, args.id) if args.id is not None else list_history(args.database, args.limit)
+            print(json.dumps(result, indent=2))
+            return 0
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"ravshield: history failed: {exc}", file=sys.stderr)
+            return 2
     if args.command == "validate-rules":
         try:
             import yara
@@ -212,6 +228,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             lines.append(f"Summary: {batch.scanned} scanned, {batch.failed} failed")
             lines.append("Note: Results are heuristic indicators, not a malware verdict.")
             output_text = "\n".join(lines)
+        if args.history_db:
+            try:
+                save_history(args.history_db, "batch", batch.to_dict())
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                print(f"ravshield: history failed: {exc}", file=sys.stderr)
+                return 2
         if not _emit(output_text, args.output):
             return 2
         return 1 if batch.failed else 0
@@ -262,6 +284,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.correlate:
             lines.append("Correlation: " + json.dumps(correlate_report(raw_report)))
         output_text = "\n".join(lines)
+    if args.history_db:
+        try:
+            payload = json.loads(report_to_json(report))
+            if args.correlate:
+                payload["correlation"] = correlate_report(raw_report)
+            save_history(args.history_db, "scan", payload)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"ravshield: history failed: {exc}", file=sys.stderr)
+            return 2
     return 0 if _emit(output_text, args.output) else 2
 
 
