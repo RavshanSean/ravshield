@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from ravshield.intel.file.correlation import correlate_report
+from ravshield.intel.file.policy import load_policy, apply_policy
 import argparse
 import json
 import sys
@@ -64,6 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("--json", action="store_true", help="Print JSON validation result")
     scan.add_argument("--correlate", action="store_true", help="Include evidence correlation")
     batch.add_argument("--correlate", action="store_true", help="Include evidence correlation")
+    scan.add_argument("--policy", help="Local review annotation policy")
+    batch.add_argument("--policy", help="Local review annotation policy")
     return parser
 
 
@@ -157,6 +160,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"  Severity: {rule.severity}; confidence: {rule.confidence}")
                 print(f"  Tags: {', '.join(rule.tags)}")
         return 0
+    try:
+        policy = load_policy(args.policy) if args.policy else None
+    except (OSError, ValueError) as exc:
+        print(f"ravshield: invalid policy: {exc}", file=sys.stderr)
+        return 2
     online = None
     if args.virustotal:
         try:
@@ -170,6 +178,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "batch":
         try:
             extra = {"hash_database": load_hash_database(args.hash_db)} if args.hash_db else {}
+            if policy is not None:
+                extra["policy"] = policy
             if args.correlate:
                 extra["correlate"] = True
             if online is not None:
@@ -191,6 +201,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else:
                     report = item["report"]
                     lines.append(f"[{report['risk_level'].upper()}] {item['path']} ({len(report['findings'])} findings; complete={report['scan_complete']})")
+            if policy is not None:
+                for item in batch.results:
+                    if item["status"] == "ok":
+                        lines.extend(f"  {item['path']}: {w}" for w in item["report"]["warnings"] if w.startswith("Review policy annotation"))
             if args.correlate:
                 for item in batch.results:
                     if item["status"] == "ok":
@@ -207,6 +221,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             raw_report = enrich_hash_report(raw_report, args.file, load_hash_database(args.hash_db))
         if online is not None:
             raw_report = enrich_online_report(raw_report, args.file, online)
+        if policy is not None:
+            raw_report = apply_policy(raw_report, policy)
         report = raw_report if args.raw else explain_security_report(raw_report)
     except (OSError, ValueError) as exc:
         print(f"ravshield: scan failed: {exc}", file=sys.stderr)
