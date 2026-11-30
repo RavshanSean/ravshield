@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from ravshield.intel.file.correlation import correlate_report
 import argparse
 import json
 import sys
@@ -61,6 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
     validate = subparsers.add_parser("validate-rules", help="Compile trusted local YARA rules without scanning")
     validate.add_argument("file", help="Trusted local rule file")
     validate.add_argument("--json", action="store_true", help="Print JSON validation result")
+    scan.add_argument("--correlate", action="store_true", help="Include evidence correlation")
+    batch.add_argument("--correlate", action="store_true", help="Include evidence correlation")
     return parser
 
 
@@ -167,6 +170,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "batch":
         try:
             extra = {"hash_database": load_hash_database(args.hash_db)} if args.hash_db else {}
+            if args.correlate:
+                extra["correlate"] = True
             if online is not None:
                 extra["online_client"] = online
             if not _has_rules(args):
@@ -186,6 +191,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else:
                     report = item["report"]
                     lines.append(f"[{report['risk_level'].upper()}] {item['path']} ({len(report['findings'])} findings; complete={report['scan_complete']})")
+            if args.correlate:
+                for item in batch.results:
+                    if item["status"] == "ok":
+                        lines.append(f"Correlation for {item['path']}: " + json.dumps(item["report"]["correlation"]))
             lines.append(f"Summary: {batch.scanned} scanned, {batch.failed} failed")
             lines.append("Note: Results are heuristic indicators, not a malware verdict.")
             output_text = "\n".join(lines)
@@ -204,6 +213,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.json:
         output_text = report_to_json(report)
+        if args.correlate:
+            payload = json.loads(output_text)
+            payload["correlation"] = correlate_report(raw_report)
+            output_text = json.dumps(payload, indent=2)
     else:
         lines = [
             f"File: {args.file}",
@@ -230,6 +243,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             for warning in report.warnings:
                 lines.append(f"  - {warning}")
         lines.append("Note: Results are heuristic indicators, not a malware verdict.")
+        if args.correlate:
+            lines.append("Correlation: " + json.dumps(correlate_report(raw_report)))
         output_text = "\n".join(lines)
     return 0 if _emit(output_text, args.output) else 2
 

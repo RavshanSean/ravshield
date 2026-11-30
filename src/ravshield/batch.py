@@ -1,6 +1,7 @@
 """Bounded, non-recursive, read-only batch file triage."""
 from __future__ import annotations
 
+from ravshield.intel.file.correlation import correlate_report
 from dataclasses import dataclass
 from ravshield.intel.file.online_reputation import enrich_online_report
 from ravshield.intel.file.yara_stats import yara_statistics
@@ -37,7 +38,7 @@ class BatchResult:
         }
 
 
-def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX_BATCH_FILES, yara_rules: str | None = None, yara_timeout: int = 5, hash_database=None, yara_builtin: bool = False, online_client=None) -> BatchResult:
+def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX_BATCH_FILES, yara_rules: str | None = None, yara_timeout: int = 5, hash_database=None, yara_builtin: bool = False, online_client=None, correlate: bool = False) -> BatchResult:
     """Scan regular files in one directory; never follow symlinks or recurse."""
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_BATCH_FILES:
         raise ValueError(f"limit must be between 1 and {MAX_BATCH_FILES}.")
@@ -76,7 +77,10 @@ def scan_directory(directory: str | Path, *, raw: bool = False, limit: int = MAX
             if online_client is not None:
                 report = enrich_online_report(report, path, online_client)
             rendered = report if raw else explain_security_report(report)
-            results.append({"path": str(path), "status": "ok", "report": report_to_dict(rendered)})
+            payload = report_to_dict(rendered)
+            if correlate:
+                payload["correlation"] = correlate_report(report)
+            results.append({"path": str(path), "status": "ok", "report": payload})
             scanned += 1
         except (OSError, ValueError) + yara_errors as exc:
             results.append({"path": str(path), "status": "error", "error": f"{type(exc).__name__}: {exc}"})

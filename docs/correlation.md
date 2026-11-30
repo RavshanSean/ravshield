@@ -1,0 +1,3 @@
+# Evidence correlation
+
+Use `ravshield scan FILE --correlate --json` or `ravshield batch DIRECTORY --correlate --json`, optionally with existing YARA, hash database and VirusTotal options. Correlation groups duplicate codes, known overlapping PDF signatures, and hash reputation signals. Each group contributes its highest severity weight (0, 10, 25, 45); the sum is capped at 100. This is an uncalibrated triage index, not a probability. Existing risk and completeness remain unchanged. Custom rules with built-in names are conservatively grouped too. Trusted hash warnings conflicting with adverse reputation are flagged, never suppressed. Source labels do not imply independence. No confidence probability is inferred.
